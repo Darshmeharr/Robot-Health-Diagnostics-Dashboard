@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Robot Health | Diagnostic Monitor</title>
+    <!-- CSS & JS Dependencies -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://static.robotwebtools.org/roslibjs/current/roslib.min.js"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+
+    <div class="max-w-6xl mx-auto p-8">
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-4">
+            <div>
+                <h1 class="text-4xl font-extrabold tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
+                    DIAGNOSTIC CORE
+                </h1>
+                <p class="text-gray-500 font-mono text-sm mt-1">SYSTEM VERSION: 2.0.4-ALPHA</p>
+            </div>
+            
+            <div id="conn-status" class="flex items-center gap-3 bg-gray-900 border border-gray-800 px-5 py-2 rounded-2xl">
+                <div id="status-led" class="w-2.5 h-2.5 rounded-full bg-red-600 shadow-[0_0_8px_rgba(220,38,38,0.8)]"></div>
+                <span id="status-label" class="text-xs font-bold uppercase tracking-widest text-gray-400">Searching for Link...</span>
+            </div>
+        </header>
+
+        <!-- Top Metrics Row -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+            <!-- Metric Card -->
+            <div class="bg-gray-900 p-6 rounded-2xl border border-gray-800 shadow-xl">
+                <span class="text-gray-500 text-[10px] uppercase font-bold tracking-widest">Battery Level</span>
+                <div class="flex items-end gap-2 mt-2">
+                    <h2 id="val-battery" class="text-3xl font-mono">--</h2>
+                    <span class="text-emerald-500 text-sm mb-1 font-bold">V</span>
+                </div>
+                <div class="w-full bg-gray-800 h-1.5 rounded-full mt-4 overflow-hidden">
+                    <div id="bar-battery" class="bg-emerald-500 h-full transition-all duration-500" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="bg-gray-900 p-6 rounded-2xl border border-gray-800 shadow-xl">
+                <span class="text-gray-500 text-[10px] uppercase font-bold tracking-widest">Core Temp</span>
+                <div class="flex items-end gap-2 mt-2">
+                    <h2 id="val-temp" class="text-3xl font-mono text-orange-400">--</h2>
+                    <span class="text-orange-400 text-sm mb-1 font-bold">°C</span>
+                </div>
+                <p id="temp-warning" class="text-[10px] mt-2 text-gray-600 italic">Within safe range</p>
+            </div>
+
+            <div class="bg-gray-900 p-6 rounded-2xl border border-gray-800 shadow-xl">
+                <span class="text-gray-500 text-[10px] uppercase font-bold tracking-widest">Motor Current</span>
+                <div class="flex items-end gap-2 mt-2">
+                    <h2 id="val-amps" class="text-3xl font-mono text-blue-400">0.0</h2>
+                    <span class="text-blue-400 text-sm mb-1 font-bold">A</span>
+                </div>
+                <p class="text-[10px] mt-2 text-gray-600 italic">Total draw (L+R)</p>
+            </div>
+
+            <div class="bg-gray-900 p-6 rounded-2xl border border-gray-800 shadow-xl">
+                <span class="text-gray-500 text-[10px] uppercase font-bold tracking-widest">Latency</span>
+                <div class="flex items-end gap-2 mt-2">
+                    <h2 id="val-ping" class="text-3xl font-mono text-purple-400">--</h2>
+                    <span class="text-purple-400 text-sm mb-1 font-bold">ms</span>
+                </div>
+                <p class="text-[10px] mt-2 text-gray-600 italic">WebSocket RTT</p>
+            </div>
+        </div>
+
+        <!-- Main Chart Section -->
+        <div class="bg-gray-900 p-8 rounded-3xl border border-gray-800 shadow-2xl">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-lg font-semibold text-gray-300">Live Thermal Tracking</h3>
+                <div class="flex gap-2">
+                    <span class="px-3 py-1 bg-gray-800 text-[10px] rounded-lg border border-gray-700">TOPIC: /diagnostics/temp</span>
+                </div>
+            </div>
+            <div class="h-80 w-full">
+                <canvas id="healthChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. ROS2 CONNECTION LOGIC ---
+        const ros = new ROSLIB.Ros({ url: 'ws://localhost:9090' });
+        const statusLed = document.getElementById('status-led');
+        const statusLabel = document.getElementById('status-label');
+
+        ros.on('connection', () => {
+            statusLed.className = "w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]";
+            statusLabel.innerText = "Active Link: WebSocket 9090";
+            statusLabel.className = "text-xs font-bold uppercase tracking-widest text-emerald-500";
+        });
+
+        ros.on('error', () => {
+            statusLed.className = "w-2.5 h-2.5 rounded-full bg-red-600 shadow-[0_0_8px_rgba(220,38,38,0.8)]";
+            statusLabel.innerText = "Link Error";
+        });
+
+        // --- 2. CHART CONFIGURATION ---
+        const ctx = document.getElementById('healthChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'CPU Temp',
+                    data: [],
+                    borderColor: '#60a5fa',
+                    backgroundColor: 'rgba(96, 165, 250, 0.1)',
+                    borderWidth: 2,
+                    tension: 0.4,
+                    fill: true,
+                    pointRadius: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { grid: { color: '#1f2937' }, ticks: { color: '#6b7280' } },
+                    x: { grid: { display: false }, ticks: { display: false } }
+                },
+                plugins: { legend: { display: false } }
+            }
+        });
+
+        // --- 3. DATA SUBSCRIPTION ---
+        // Listening to a mock battery topic
+        const batterySub = new ROSLIB.Topic({
+            ros: ros,
+            name: '/battery_voltage',
+            messageType: 'std_msgs/Float32'
+        });
+
+        batterySub.subscribe((msg) => {
+            const volt = msg.data.toFixed(1);
+            document.getElementById('val-battery').innerText = volt;
+            const pct = Math.min((volt / 12.6) * 100, 100);
+            document.getElementById('bar-battery').style.width = pct + '%';
+        });
+
+        // Listening to a mock temperature topic
+        const tempSub = new ROSLIB.Topic({
+            ros: ros,
+            name: '/cpu_temp',
+            messageType: 'std_msgs/Float32'
+        });
+
+        tempSub.subscribe((msg) => {
+            const temp = msg.data.toFixed(1);
+            document.getElementById('val-temp').innerText = temp;
+            
+            // Update Chart
+            const time = new Date().toLocaleTimeString();
+            chart.data.labels.push(time);
+            chart.data.datasets[0].data.push(temp);
+
+            if (chart.data.labels.length > 30) {
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+            }
+            chart.update('none'); // Update without animation for performance
+
+            // Threshold Warning
+            const warning = document.getElementById('temp-warning');
+            if (temp > 75) {
+                warning.innerText = "CRITICAL OVERHEAT";
+                warning.className = "text-[10px] mt-2 text-red-500 font-bold animate-pulse";
+            } else {
+                warning.innerText = "Within safe range";
+                warning.className = "text-[10px] mt-2 text-gray-600 italic";
+            }
+        });
+    </script>
+</body>
+</html>
